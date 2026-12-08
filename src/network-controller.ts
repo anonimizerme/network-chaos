@@ -45,7 +45,7 @@ export class NetworkController {
     return this.#debugger.attach({ tabId }, '1.3')
   }
 
-  prepare(tabId: number): Promise<TabState> {
+  prepare(tabId: number, udpOnly = false): Promise<TabState> {
     return this.#withState(tabId, async (entry, previous, signal) => {
       if (previous.attached !== false) return previous
       let attached = false
@@ -59,12 +59,22 @@ export class NetworkController {
         if (!document) {
           return this.#cleanup(tabId, normal().options, signal, 'The page changed before WebRTC preparation completed.')
         }
+        if (udpOnly) {
+          // Bind the scripting document ID to the same main-frame loader as the debugger.
+          const [frame] = await chrome.scripting.executeScript({ target: { tabId }, func: () => true })
+          signal.throwIfAborted()
+          if (!frame?.documentId || !sameDocument(document, await this.#readDocument(tabId))) {
+            throw new Error('The document changed before UDP-only ICE could be enabled.')
+          }
+          signal.throwIfAborted()
+          entry.udpDocumentId = frame.documentId
+        }
         const plan: PreparedMode = {
           kind: 'prepared', mode: 'normal', options: previous.options, document, clearNavigator: false,
+          ...(entry.udpDocumentId && { udpDocumentId: entry.udpDocumentId }),
         }
         await this.#states.save(tabId, plan)
-        await this.#enableNetwork(tabId, signal)
-        return await this.#apply(tabId, plan, signal)
+        return await this.#activate(tabId, plan, signal)
       } catch (error) {
         if (signal.aborted) return previous
         entry.document = undefined
@@ -102,9 +112,17 @@ export class NetworkController {
 
   onDetached(tabId: number, reason: 'target_closed' | 'canceled_by_user'): Promise<TabState> {
     const state = normal()
-    const error = reason === 'target_closed' ? 'The debugger target closed.' : 'Chrome disconnected the debugger.'
+    let error = reason === 'target_closed' ? 'The debugger target closed.' : 'Chrome disconnected the debugger.'
+    const cold = !this.#states.find(tabId)?.state
     this.#states.interrupt(tabId, { ...state, error })
     return this.#states.run(tabId, async (entry, signal) => {
+      if (cold && !entry.udpDocumentId) {
+        try {
+          entry.udpDocumentId = (await this.#states.load(tabId))?.udpDocumentId
+        } catch {
+          error += ' Reload the page to clear any UDP-only ICE filter.'
+        }
+      }
       const current = await this.#finishNormal(tabId, state.options, error)
       if (!signal.aborted) {
         entry.state = current
@@ -127,7 +145,7 @@ export class NetworkController {
     if (document && next && !sameDocument(next, document)) return this.#resetDocument(tabId)
   }
 
-  #resetDocument(tabId: number, requestId?: string): Promise<TabState> {
+  #resetDocument(tabId: number, requestId?: string, udpDocumentId?: string): Promise<TabState> {
     const initial = normal()
     this.#states.interrupt(tabId, {
       mode: null, attached: null, options: initial.options, error: 'The page is reloading or has navigated.',
@@ -135,6 +153,7 @@ export class NetworkController {
     // Detaching clears emulation and lets Chrome resume the navigation it paused.
     const release = requestId === undefined ? undefined : this.#releaseNavigation(tabId, requestId)
     return this.#states.run(tabId, async (entry, signal) => {
+      entry.udpDocumentId ??= udpDocumentId
       const detachError = await release
       let state = release && !detachError
         ? await this.#finishNormal(tabId, initial.options)
@@ -153,17 +172,19 @@ export class NetworkController {
   async #onRequestPaused(tabId: number, requestId: string, frameId: unknown): Promise<TabState | undefined> {
     const known = this.#states.find(tabId)
     let document = known?.document
+    let udpDocumentId = known?.udpDocumentId
     if (!document && !known?.state) {
       // A paused navigation may wake the service worker before restore finishes.
       try {
         const intent = await this.#states.load(tabId)
         const current = this.#states.find(tabId)
         document = current?.document ?? (current?.state || intent?.kind !== 'prepared' ? undefined : intent.document)
+        udpDocumentId = current?.udpDocumentId ?? intent?.udpDocumentId
       } catch (error) {
         console.warn('Network Chaos could not read the paused document state.', error)
       }
     }
-    if (document && frameId === document.frameId) return this.#resetDocument(tabId, requestId)
+    if (document && frameId === document.frameId) return this.#resetDocument(tabId, requestId, udpDocumentId)
     await this.#continueRequest(tabId, requestId)
   }
 
@@ -231,6 +252,7 @@ export class NetworkController {
       const plan: PreparedMode = {
         kind: 'prepared', mode: change.mode, options, document: entry.document,
         clearNavigator: previous.mode === 'offline',
+        ...(entry.udpDocumentId && { udpDocumentId: entry.udpDocumentId }),
       }
       try {
         await this.#states.save(tabId, plan)
@@ -252,6 +274,7 @@ export class NetworkController {
   async #restoreTab(tabId: number, entry: TabEntry, signal: AbortSignal): Promise<TabState> {
     const intent = await this.#states.load(tabId)
     if (!intent || signal.aborted) return normal()
+    entry.udpDocumentId = intent.udpDocumentId
     if (intent.kind === 'prepared') entry.document = intent.document
     await this.#publish(tabId, { mode: null, attached: null, options: intent.options })
     if (intent.kind === 'cleanup') return this.#cleanup(tabId, intent.options, signal)
@@ -259,8 +282,7 @@ export class NetworkController {
       // Commands are scoped to this extension's own CDP client. Recovery never attaches.
       const document = await this.#watchDocument(tabId, entry, signal, intent.document)
       if (!document) return this.#cleanup(tabId, normal().options, signal)
-      await this.#enableNetwork(tabId, signal)
-      return await this.#apply(tabId, intent, signal)
+      return await this.#activate(tabId, intent, signal)
     } catch (error) {
       if (signal.aborted) return normal()
       entry.document = undefined
@@ -293,12 +315,20 @@ export class NetworkController {
     return document
   }
 
-  async #enableNetwork(tabId: number, signal: AbortSignal): Promise<void> {
+  async #activate(tabId: number, intent: PreparedMode, signal: AbortSignal): Promise<TabState> {
     signal.throwIfAborted()
     // Chromium assigns the throttling token to new UDP and WebSocket connections through this agent.
     await this.#send(tabId, 'Network.enable', {
       maxTotalBufferSize: 0, maxResourceBufferSize: 0, maxPostDataSize: 0,
     })
+    const state = await this.#apply(tabId, intent, signal)
+    if (intent.udpDocumentId) {
+      const [injection] = await chrome.scripting.executeScript({
+        target: { tabId, documentIds: [intent.udpDocumentId] }, world: 'MAIN', files: ['udp-ice.js'],
+      })
+      if (injection?.result !== true) throw new Error('Could not enable UDP-only ICE on this page.')
+    }
+    return state
   }
 
   async #apply(tabId: number, intent: PreparedMode, signal: AbortSignal): Promise<TabState> {
@@ -333,7 +363,7 @@ export class NetworkController {
     signal.throwIfAborted()
     if (!offline && intent.clearNavigator) await this.#send(tabId, 'Fetch.disable')
     signal.throwIfAborted()
-    return { mode: intent.mode, options: intent.options, attached: true }
+    return { mode: intent.mode, options: intent.options, attached: true, ...(intent.udpDocumentId && { udpOnly: true }) }
   }
 
   async #send(tabId: number, method: string, params?: object): Promise<object | undefined> {
@@ -349,7 +379,8 @@ export class NetworkController {
     if (signal.aborted) return normal(options)
     let journalError: string | undefined
     try {
-      await this.#states.save(tabId, { kind: 'cleanup', options })
+      const udpDocumentId = this.#states.find(tabId)?.udpDocumentId
+      await this.#states.save(tabId, { kind: 'cleanup', options, ...(udpDocumentId && { udpDocumentId }) })
     } catch (cause) {
       journalError = errorMessage(cause)
     }
@@ -389,6 +420,23 @@ export class NetworkController {
   }
 
   async #finishNormal(tabId: number, options: PacketOptions, error?: string): Promise<TabState> {
+    const entry = this.#states.find(tabId)
+    if (entry?.udpDocumentId) {
+      try {
+        await chrome.scripting.executeScript({
+          target: { tabId, documentIds: [entry.udpDocumentId] }, world: 'MAIN',
+          func: () => {
+            const restore = Reflect.get(window, Symbol.for('network-chaos.udp-ice'))
+            if (typeof restore === 'function') restore()
+          },
+        })
+      } catch (cause) {
+        if (!/No document with id|No tab with id|Frame with ID .* removed/i.test(errorMessage(cause))) {
+          error = [error, 'Reload the page to clear the UDP-only ICE filter.'].filter(Boolean).join(' ')
+        }
+      }
+      entry.udpDocumentId = undefined
+    }
     try {
       await this.#states.clear(tabId)
     } catch (storageError) {

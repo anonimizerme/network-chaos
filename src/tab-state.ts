@@ -15,9 +15,10 @@ export interface PreparedMode {
   mode: Mode
   options: PacketOptions
   clearNavigator: boolean
+  udpDocumentId?: string
 }
 
-type SessionIntent = PreparedMode | { kind: 'cleanup'; options: PacketOptions }
+type SessionIntent = PreparedMode | { kind: 'cleanup'; options: PacketOptions; udpDocumentId?: string }
 
 export interface SessionStorage {
   get(keys?: string): Promise<Record<string, unknown>>
@@ -30,6 +31,7 @@ export interface TabEntry {
   epoch: AbortController
   state?: TabState
   document?: DocumentIdentity
+  udpDocumentId?: string
 }
 
 export function normal(options = { ...defaultOptions }): TabState {
@@ -39,13 +41,14 @@ export function normal(options = { ...defaultOptions }): TabState {
 function readIntent(value: unknown): SessionIntent | undefined {
   if (!isRecord(value) || !isPacketOptions(value.options)) return undefined
   const { kind, mode, document, options, clearNavigator } = value
+  const udp = typeof value.udpDocumentId === 'string' ? { udpDocumentId: value.udpDocumentId } : {}
   if (kind === 'prepared' && (mode === 'normal' || mode === 'packet-loss' || mode === 'offline')
     && isRecord(document) && typeof document.frameId === 'string' && typeof document.loaderId === 'string'
     && typeof clearNavigator === 'boolean') {
-    return { kind, mode, document: { frameId: document.frameId, loaderId: document.loaderId }, options, clearNavigator }
+    return { kind, mode, document: { frameId: document.frameId, loaderId: document.loaderId }, options, clearNavigator, ...udp }
   }
   // A pre-upgrade journal cannot prove which document owns the debugger.
-  return { kind: 'cleanup', options }
+  return { kind: 'cleanup', options, ...udp }
 }
 
 export class TabStates {

@@ -1,12 +1,14 @@
 const assert = require('node:assert/strict')
 const { readFile, mkdtemp, rm } = require('node:fs/promises')
 const { createServer } = require('node:http')
+const { createServer: createTcpServer } = require('node:net')
 const { tmpdir } = require('node:os')
 const { join, resolve } = require('node:path')
 const { setTimeout: wait } = require('node:timers/promises')
 const { pathToFileURL } = require('node:url')
 const { chromium } = require('playwright')
 const { WebSocketServer } = require('ws')
+const checkUdpIce = require('./udp-ice.cjs')
 
 const root = resolve(__dirname, '../..')
 const diagnostics = join(root, 'diagnostics')
@@ -113,7 +115,7 @@ async function runInPopup(cdp, targetId, expression) {
   }
 }
 
-async function usePopup({ tabId, action, mode, attached, packetLoss, checkControls }) {
+async function usePopup({ tabId, action, mode, attached, packetLoss, checkControls, udpOnly }) {
   const get = (id) => document.getElementById(id)
   const visible = (id) => get(id).getClientRects().length > 0
   function layout() {
@@ -146,6 +148,8 @@ async function usePopup({ tabId, action, mode, attached, packetLoss, checkContro
   const prepare = get('prepare-webrtc')
   if (action === 'prepare') {
     if (!prepare?.getClientRects().length || prepare.disabled) throw Error('Prepare WebRTC is unavailable in unprepared Normal')
+    if (get('udp-only').checked) throw Error('UDP-only should default to off')
+    if (udpOnly) get('udp-only').click()
     prepare.click()
   } else if (action) {
     if (!visible('normal-info')) throw Error('Normal must be explained before choosing a mode on a prepared tab')
@@ -205,15 +209,16 @@ async function usePopup({ tabId, action, mode, attached, packetLoss, checkContro
       loss.dispatchEvent(new Event('change', { bubbles: true }))
     }
   }
-  const connection = attached ? 'Prepared' : 'Not prepared'
   await until(async () => {
     if (!get('error').hidden) throw Error(get('error').textContent)
     const state = await readState()
+    const connection = attached ? (state.udpOnly ? 'Prepared · UDP only' : 'Prepared') : 'Not prepared'
     return state.attached === attached && state.mode === mode
+      && (action !== 'prepare' || Boolean(state.udpOnly) === udpOnly)
       && (mode !== 'packet-loss' || state.options.packetLoss === packetLoss)
       && (!checkControls || (state.options.packetReordering && state.options.packetQueueLength === 32))
       && get(`mode-${mode}`).checked && get('connection').textContent === connection
-  }, `${mode}/${connection}`)
+  }, `${mode}/attached=${attached}`)
   if (checkControls && layout() !== initialLayout) throw Error('Popup layout shifted after committing the settings')
   if (checkControls && (!get('reordering').checked || get('queue-length').value !== '32')) {
     throw Error('The popup lost the selected packet options')
@@ -275,7 +280,7 @@ async function main() {
       channel: 'chromium',
       headless: true,
       ignoreDefaultArgs: ['--disable-extensions'],
-      args: [`--disable-extensions-except=${extensionDir}`, `--load-extension=${extensionDir}`],
+      args: ['--enable-unsafe-extension-debugging', `--disable-extensions-except=${extensionDir}`, `--load-extension=${extensionDir}`],
     })
     await context.addInitScript(() => {
       window.rtcLifecycle = { created: 0, closed: 0, documentId: Math.random() }
@@ -314,6 +319,10 @@ async function main() {
     await page.goto(url)
     await page.bringToFront()
     const cdp = await context.newCDPSession(page)
+    const browserCdp = await context.browser().newBrowserCDPSession()
+    const { targetInfos: browserTabs } = await browserCdp.send('Target.getTargets', { filter: [{ type: 'tab' }] })
+    const tabTarget = browserTabs.find(target => target.url === url)
+    assert.ok(tabTarget, 'Could not find the test tab for the extension toolbar action')
     const tabId = await worker.evaluate(async () => {
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true })
       return tab?.id
@@ -322,15 +331,21 @@ async function main() {
     console.log(`Chrome ${await page.evaluate(() => navigator.userAgent)}; extension ${host}`)
 
     const popups = new Set()
-    async function popupState({ action, mode = 'normal', attached, packetLoss, checkControls }) {
+    async function popupState({ action, mode = 'normal', attached, packetLoss, checkControls, udpOnly = false }) {
       await page.bringToFront()
-      await worker.evaluate(() => chrome.action.openPopup())
-      const { targetInfos } = await cdp.send('Target.getTargets')
-      const popup = targetInfos.find((target) => target.url === popupUrl)
+      // Trigger the toolbar action so Chrome grants activeTab just as it does for a user click.
+      await browserCdp.send('Extensions.triggerAction', { id: host, targetId: tabTarget.targetId })
+      let popup
+      const deadline = Date.now() + 5000
+      while (!popup && Date.now() < deadline) {
+        const { targetInfos } = await cdp.send('Target.getTargets')
+        popup = targetInfos.find((target) => target.url === popupUrl && !popups.has(target.targetId))
+        if (!popup) await wait(25)
+      }
       assert.ok(popup, 'Chrome did not expose the action popup')
       assert.ok(!popups.has(popup.targetId), 'Expected a newly reopened action popup')
       popups.add(popup.targetId)
-      await runInPopup(cdp, popup.targetId, `(${usePopup})(${JSON.stringify({ tabId, action, mode, attached, packetLoss, checkControls })})`)
+      await runInPopup(cdp, popup.targetId, `(${usePopup})(${JSON.stringify({ tabId, action, mode, attached, packetLoss, checkControls, udpOnly })})`)
       const badge = await worker.evaluate((tabId) => chrome.action.getBadgeText({ tabId }), tabId)
       assert.equal(badge, mode === 'packet-loss' ? `${packetLoss}%` : mode === 'offline' ? 'OFF' : '')
       const hasExtensionSession = await worker.evaluate((tabId) =>
@@ -338,20 +353,33 @@ async function main() {
       assert.equal(hasExtensionSession, attached, 'Unexpected extension CDP session')
     }
     const setMode = (mode, packetLoss) => popupState({ action: packetLoss === undefined ? 'select' : 'set-loss', mode, packetLoss, attached: true })
-    const prepare = () => popupState({ action: 'prepare', attached: true })
+    const prepare = (udpOnly = false) => popupState({ action: 'prepare', attached: true, udpOnly })
 
     await popupState({ attached: false })
     await page.locator('#start').click()
     await waitForRtp(page)
     const cold = await readStats(page)
     await observe(page, 'cold: baseline')
-    await prepare()
+    await prepare(true)
     await popupState({ attached: true })
     await setMode('packet-loss', 100)
     await observe(page, 'cold: Packet Loss 100% after RTP started')
     assert.deepEqual((await readStats(page)).rtcLifecycle, cold.rtcLifecycle)
     await setMode('normal')
     await page.locator('#stop').click()
+    for (const [testPage, onlyUdp] of [[page, true], [otherPage, false]]) {
+      let attempts = 0
+      const sink = createTcpServer(socket => { attempts++; socket.destroy() })
+      try {
+        await new Promise((ready, reject) => sink.listen(0, '127.0.0.1', ready).once('error', reject))
+        await testPage.evaluate(checkUdpIce, { onlyUdp, tcpPort: sink.address().port })
+        assert.equal(attempts > 0, !onlyUdp, `Unexpected TCP connection attempts with UDP-only=${onlyUdp}`)
+        console.log(JSON.stringify({ onlyUdp, iceTcpConnectionAttempts: attempts }))
+      } finally {
+        await new Promise(closed => sink.close(closed))
+      }
+    }
+    const beforePreparedCall = (await readStats(page)).rtcLifecycle
 
     await popupState({ attached: true })
     await page.evaluate(() => {
@@ -373,7 +401,8 @@ async function main() {
     await page.locator('#start').click()
     await waitForRtp(page)
     const prepared = await readStats(page)
-    assert.deepEqual(prepared.rtcLifecycle, { documentId: cold.rtcLifecycle.documentId, created: 4, closed: 2 })
+    assert.deepEqual(prepared.rtcLifecycle, { ...beforePreparedCall, created: beforePreparedCall.created + 2 })
+    assert.ok(prepared.peers.every(peer => peer.protocol === 'udp'), 'UDP-only call selected a different transport')
     await page.locator('#websocket-url').fill(`ws://127.0.0.1:${port}/echo`)
     await page.locator('#websocket-start').click()
     await page.waitForFunction(() => Number(document.querySelector('#websocket-received').textContent) > 0)
@@ -422,6 +451,7 @@ async function main() {
     assert.equal((await page.reload({ timeout: 10_000 })).status(), 200)
     assert.notEqual((await readStats(page)).rtcLifecycle.documentId, prepared.rtcLifecycle.documentId)
     await popupState({ attached: false })
+    await page.evaluate(checkUdpIce, { onlyUdp: false })
     await prepare()
 
     await setMode('offline')

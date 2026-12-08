@@ -26,10 +26,10 @@ export default defineBackground({
 
     async function respond(request: Request): Promise<Response> {
       if (request.type === 'get-state') {
-        return { ok: true, state: await controller.getState(request.tabId), supportsPrepare: true }
+        return { ok: true, state: await controller.getState(request.tabId), supportsPrepare: true, supportsUdpOnly: true }
       }
       let state: TabState
-      if (request.type === 'prepare') state = await controller.prepare(request.tabId)
+      if (request.type === 'prepare') state = await controller.prepare(request.tabId, request.udpOnly)
       else if (request.mode === 'packet-loss') state = await controller.setPacketLoss(request.tabId, request.options)
       else if (request.mode === 'offline') state = await controller.setOffline(request.tabId)
       else state = await controller.setNormal(request.tabId)

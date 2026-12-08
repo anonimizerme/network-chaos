@@ -68,6 +68,8 @@ p { margin: 0; }
 .hint { color: var(--quiet); font-size: .75rem; }
 .action-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .action-row p { flex: 1 1 11rem; }
+.udp-option { flex-basis: 100%; display: flex; gap: 6px; align-items: center; cursor: pointer; }
+.udp-option input { margin: 0; }
 .action-row button {
   min-height: 32px;
   padding: 5px 12px;

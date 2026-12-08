@@ -36,6 +36,10 @@ Extract the new release ZIP into the same folder, replacing the old files. For a
 
 Open Network Chaos in the tab you want to test. A new page starts in **Normal** with **Packet Loss** and **Offline** disabled. Before either participant places a WebRTC call, click **Prepare tab** and wait for **Prepared**. Normal stays selected, the other modes become available, and the preparation button disappears.
 
+To keep a call from switching to TCP during a loss test, check **Use only UDP ICE candidates** before preparing the tab. Wait for **Prepared · UDP only**, then dial. The extension filters TCP candidates during negotiation and ICE restarts and removes TCP/TLS TURN URLs. If UDP becomes unusable, media can freeze or disconnect. Normal restores traffic and keeps the UDP policy active. Reload the page to start a new test with TCP available.
+
+The option applies to new peer connections created through the main document’s WebRTC constructor. Existing connections, embedded frames and applications that cached the original constructor before Prepare can retain their own ICE behavior. Other tabs keep their usual settings.
+
 - **Packet Loss** requests 25% WebRTC packet loss on first selection. Adjust the slider from 0% to 100%, optionally enable packet reordering or set the queue length. Returning to Packet Loss on the same prepared tab reuses those settings.
 - **Offline** blocks network-dependent requests from the controlled page and sets `navigator.onLine` to `false`. Child frames and existing WebSocket or WebRTC connections may behave differently.
 - **Normal** restores unrestricted traffic. After Prepare, Normal keeps the zero-loss rule active so you can turn losses on again during the same call.

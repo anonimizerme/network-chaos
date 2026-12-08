@@ -115,6 +115,52 @@ test('Prepare attaches once and confirms neutral Normal while preserving remembe
   })
 })
 
+test('UDP-only survives mode changes and worker restarts and cleans up the same document', async (t) => {
+  const { controller, createController, attached, journal } = mockChrome()
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'chrome')
+  const operations: string[] = []
+  let canInstall = true
+  Object.defineProperty(globalThis, 'chrome', { configurable: true, value: {
+    scripting: {
+      async executeScript({ target, files }: { target: chrome.scripting.InjectionTarget; files?: string[] }) {
+        assert.equal(target.tabId, 1)
+        if (!target.documentIds) return [{ documentId: 'original' }]
+        assert.deepEqual(target.documentIds, ['original'])
+        operations.push(files ? 'install' : 'restore')
+        return [{ result: files ? canInstall : undefined }]
+      },
+    },
+  } })
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, 'chrome', original)
+    else Reflect.deleteProperty(globalThis, 'chrome')
+  })
+
+  assert.equal((await controller.prepare(1, true)).udpOnly, true)
+  assert.equal((await controller.setOffline(1)).udpOnly, true)
+  assert.equal((await controller.setNormal(1)).udpOnly, true)
+  assert.equal((await createController().getState(1)).udpOnly, true)
+  assert.deepEqual(operations, ['install', 'install'])
+  attached.delete(1)
+  const state = await createController().onDetached(1, 'canceled_by_user')
+  assert.equal(state.attached, false)
+  assert.equal(state.udpOnly, undefined)
+  assert.equal(operations.at(-1), 'restore')
+  assert.deepEqual(journal, {})
+
+  await createController().prepare(1, true)
+  const reset = await createController().onDebuggerEvent(1, FETCH_PAUSED, { requestId: 'nav', frameId: 'main-1' })
+  assert.equal(reset?.attached, false)
+  assert.deepEqual(operations.slice(-2), ['install', 'restore'])
+
+  canInstall = false
+  const failed = await createController().prepare(1, true)
+  assert.equal(failed.attached, false)
+  assert.match(failed.error ?? '', /Could not enable UDP-only ICE/)
+  assert.deepEqual(operations.slice(-2), ['install', 'restore'])
+  assert.equal(attached.size, 0)
+})
+
 test('Packet Loss 25% → 75% updates the same CDP session with all packet settings', async () => {
   const { controller, calls } = mockChrome()
   await controller.prepare(1)
@@ -546,6 +592,8 @@ test('a rejected CDP command rolls back and disarms partial Offline emulation', 
 test('runtime message validation accepts Prepare and the full CDP queue length range', async () => {
   const message = { type: 'set-mode', mode: 'packet-loss', tabId: 1 }
   assert.equal(isRequest({ type: 'prepare', tabId: 1 }), true)
+  assert.equal(isRequest({ type: 'prepare', tabId: 1, udpOnly: true }), true)
+  assert.equal(isRequest({ type: 'prepare', tabId: 1, udpOnly: 'yes' }), false)
   assert.equal(isRequest({ type: 'prepare', tabId: -1 }), false)
   assert.equal(isRequest({ ...message, options: { ...options, packetQueueLength: 2_147_483_647 } }), true)
   assert.equal(isRequest({ ...message, options: { ...options, packetQueueLength: 2_147_483_648 } }), false)

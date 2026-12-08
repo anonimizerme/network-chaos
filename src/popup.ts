@@ -6,6 +6,7 @@ const picker = document.querySelector<HTMLFieldSetElement>('#mode-picker')!
 const modes = picker.querySelectorAll<HTMLInputElement>('input[name="mode"]')
 const preparePanel = document.querySelector<HTMLElement>('#prepare-panel')!
 const prepare = document.querySelector<HTMLButtonElement>('#prepare-webrtc')!
+const udpOnly = document.querySelector<HTMLInputElement>('#udp-only')!
 const prepareHint = document.querySelector<HTMLElement>('#prepare-hint')!
 const reloadPanel = document.querySelector<HTMLElement>('#reload-panel')!
 const reloadExtension = document.querySelector<HTMLButtonElement>('#reload-extension')!
@@ -69,7 +70,7 @@ function render(syncOptions = false) {
   if (connection.dataset.state !== status) {
     connection.dataset.state = status
     const [label, description] = connectionStates[status]
-    connection.textContent = label
+    connection.textContent = ready && confirmed?.udpOnly ? 'Prepared · UDP only' : label
     connection.title = description
   }
 
@@ -87,6 +88,7 @@ function render(syncOptions = false) {
     ? 'Retry to check this tab and prepare it for testing.'
     : 'Prepare before either participant dials. Existing calls may bypass packet loss.'
   prepare.disabled = Boolean(pending)
+  udpOnly.disabled = Boolean(pending)
   normalInfo.hidden = !ready
   packetPanel.hidden = packetPanel.disabled = !ready || selected !== 'packet-loss'
   if (packetPanel.hidden) showTooltip()
@@ -103,7 +105,7 @@ async function request(message: Request): Promise<Reply> {
   try {
     const response: Response | undefined = await chrome.runtime.sendMessage(message)
     if (!response) return unavailable
-    if (message.type === 'get-state' && response.ok && response.supportsPrepare !== true) {
+    if (message.type === 'get-state' && response.ok && response.supportsUdpOnly !== true) {
       return { ok: false, error: 'The Network Chaos background is out of date.', reloadRequired: true }
     }
     return response
@@ -159,7 +161,7 @@ async function apply(change: Mutation, sequence: number) {
   sendPending()
 }
 
-function choose(change: ModeChange | { type: 'prepare' }, flush: boolean) {
+function choose(change: ModeChange | { type: 'prepare'; udpOnly: boolean }, flush: boolean) {
   if (tabId === undefined || background !== 'ready') return
   pending = 'mode' in change ? { type: 'set-mode', tabId, ...change } : { ...change, tabId }
   render()
@@ -194,7 +196,7 @@ picker.addEventListener('change', (event) => {
   choose(mode === 'packet-loss' ? { mode, options: packetOptions() } : { mode }, true)
 })
 
-prepare.addEventListener('click', () => choose({ type: 'prepare' }, true))
+prepare.addEventListener('click', () => choose({ type: 'prepare', udpOnly: udpOnly.checked }, true))
 
 function showTooltip(active?: HTMLElement) {
   for (const tip of tooltips) tip.hidden = tip !== active

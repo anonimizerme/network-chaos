@@ -26,7 +26,8 @@ export function isPacketOptions(value: unknown): value is PacketOptions {
 
 export function isRequest(value: unknown): value is Request {
   if (!isRecord(value) || !isTabId(value.tabId)) return false
-  if (value.type === 'get-state' || value.type === 'prepare') return true
+  if (value.type === 'get-state') return true
+  if (value.type === 'prepare') return value.udpOnly === undefined || typeof value.udpOnly === 'boolean'
   return value.type === 'set-mode' && (
     value.mode === 'normal' || value.mode === 'offline'
     || (value.mode === 'packet-loss' && isPacketOptions(value.options))

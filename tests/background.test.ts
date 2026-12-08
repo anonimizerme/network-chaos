@@ -43,6 +43,7 @@ test('the action popup can check Prepare support and request preparation', { tim
 
   const status = await send({ type: 'get-state', tabId: 17 })
   assert.equal(status.ok && status.supportsPrepare, true)
+  assert.equal(status.ok && status.supportsUdpOnly, true)
   assert.equal(status.state?.attached, false)
   assert.equal(attaches, 0)
 
