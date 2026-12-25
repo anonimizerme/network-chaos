@@ -1,5 +1,5 @@
 import type { Mode, ModeChange, PacketOptions, Request, Response, StateChanged, TabState } from './types.ts'
-import { errorMessage, isTabId, sameOptions } from './utils.ts'
+import { errorMessage, isPacketOptions, isTabId, sameOptions } from './utils.ts'
 import './popup.css'
 
 const picker = document.querySelector<HTMLFieldSetElement>('#mode-picker')!
@@ -17,6 +17,8 @@ const offlinePanel = document.querySelector<HTMLElement>('#offline-info')!
 const connection = document.querySelector<HTMLElement>('#connection')!
 const loss = document.querySelector<HTMLInputElement>('#loss')!
 const lossValue = document.querySelector<HTMLOutputElement>('#loss-value')!
+const latency = document.querySelector<HTMLInputElement>('#latency')!
+const latencyValue = document.querySelector<HTMLOutputElement>('#latency-value')!
 const reordering = document.querySelector<HTMLInputElement>('#reordering')!
 const queueLength = document.querySelector<HTMLInputElement>('#queue-length')!
 const errorNotice = document.querySelector<HTMLElement>('#error')!
@@ -48,15 +50,16 @@ let pushRevision = 0
 
 function setPacketInputs(options: PacketOptions) {
   loss.value = String(options.packetLoss)
+  latency.value = String(options.latency)
   reordering.checked = options.packetReordering
   queueLength.value = options.packetQueueLength?.toString() ?? ''
 }
 
-function renderLoss() {
-  const value = `${loss.value}%`
-  lossValue.value = value
-  loss.style.setProperty('--loss', value)
-  loss.setAttribute('aria-valuetext', value)
+function renderSlider(input: HTMLInputElement, output: HTMLOutputElement, unit: string) {
+  const value = input.value + unit
+  output.value = value
+  input.style.setProperty('--fill', `${input.valueAsNumber / Number(input.max) * 100}%`)
+  input.setAttribute('aria-valuetext', value)
 }
 
 function render(syncOptions = false) {
@@ -86,7 +89,7 @@ function render(syncOptions = false) {
   prepare.textContent = preparing ? 'Preparing…' : retry ? 'Retry preparation' : 'Prepare tab'
   prepareHint.textContent = retry && !known
     ? 'Retry to check this tab and prepare it for testing.'
-    : 'Prepare before either participant dials. Existing calls may bypass packet loss.'
+    : 'Prepare before either participant dials. Existing calls may bypass loss and delay.'
   prepare.disabled = Boolean(pending)
   udpOnly.disabled = Boolean(pending)
   normalInfo.hidden = !ready
@@ -94,7 +97,8 @@ function render(syncOptions = false) {
   if (packetPanel.hidden) showTooltip()
   offlinePanel.hidden = !ready || selected !== 'offline' || confirmed?.mode !== 'offline'
   if (syncOptions && confirmed) setPacketInputs(confirmed.options)
-  renderLoss()
+  renderSlider(loss, lossValue, '%')
+  renderSlider(latency, latencyValue, ' ms')
 
   errorNotice.hidden = !error
   errorNotice.textContent = error && ready ? `${error} Check the selected mode and retry your change.` : error ?? ''
@@ -105,7 +109,8 @@ async function request(message: Request): Promise<Reply> {
   try {
     const response: Response | undefined = await chrome.runtime.sendMessage(message)
     if (!response) return unavailable
-    if (message.type === 'get-state' && response.ok && response.supportsUdpOnly !== true) {
+    if (message.type === 'get-state' && response.ok
+      && (response.supportsUdpOnly !== true || !isPacketOptions(response.state.options))) {
       return { ok: false, error: 'The Network Chaos background is out of date.', reloadRequired: true }
     }
     return response
@@ -172,6 +177,7 @@ function packetOptions(): PacketOptions {
   const previous = pending?.type === 'set-mode' && pending.mode === 'packet-loss' ? pending.options : confirmed?.options
   return {
     packetLoss: loss.valueAsNumber,
+    latency: latency.valueAsNumber,
     packetReordering: reordering.checked,
     packetQueueLength: queueLength.validity.valid
       ? (queueLength.value === '' ? undefined : queueLength.valueAsNumber)
@@ -180,7 +186,6 @@ function packetOptions(): PacketOptions {
 }
 
 function editOptions(flush = false) {
-  renderLoss()
   if (packetPanel.disabled) return
   const options = packetOptions()
   const previous = pending?.type === 'set-mode' && pending.mode === 'packet-loss' ? pending.options : confirmed?.options
@@ -235,8 +240,10 @@ reloadExtension.addEventListener('click', () => {
   }
 })
 
-loss.addEventListener('input', () => editOptions())
-loss.addEventListener('change', () => editOptions(true))
+for (const slider of [loss, latency]) {
+  slider.addEventListener('input', () => editOptions())
+  slider.addEventListener('change', () => editOptions(true))
+}
 reordering.addEventListener('change', () => editOptions(true))
 queueLength.addEventListener('input', () => {
   if (queueLength.validity.valid) editOptions()

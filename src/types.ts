@@ -2,6 +2,7 @@ export type Mode = 'normal' | 'packet-loss' | 'offline'
 
 export interface PacketOptions {
   packetLoss: number
+  latency: number
   packetReordering: boolean
   packetQueueLength?: number
 }

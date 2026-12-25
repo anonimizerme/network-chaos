@@ -17,9 +17,8 @@ const FETCH_PAUSED = 'Fetch.requestPaused'
 const FETCH_CONTINUE = 'Fetch.continueRequest'
 const documentPattern = { patterns: [{ urlPattern: '*', resourceType: 'Document', requestStage: 'Request' }] }
 const NATIVE = { latency: 0, downloadThroughput: -1, uploadThroughput: -1 }
-const options: PacketOptions = { packetLoss: 25, packetReordering: false }
-const neutral: PacketOptions = { packetLoss: 0, packetReordering: false }
-const otherOptions: PacketOptions = { packetLoss: 75, packetReordering: true, packetQueueLength: 20 }
+const options: PacketOptions = { packetLoss: 0, latency: 0, packetReordering: false }
+const otherOptions: PacketOptions = { packetLoss: 75, latency: 300, packetReordering: true, packetQueueLength: 20 }
 const active = (mode: TabState['mode'], settings = options) => ({ mode, attached: true, options: settings })
 const idle = () => ({ mode: 'normal', attached: false, options })
 const mainFrame = (tabId: number) => ({ id: `main-${tabId}`, loaderId: 'initial' })
@@ -107,7 +106,7 @@ test('Prepare attaches once and confirms neutral Normal while preserving remembe
   assert.deepEqual(calls, [
     [1, 'attach', { version: '1.3' }], [1, FRAME_TREE], [1, PAGE_ENABLE], [1, FRAME_TREE],
     [1, ENABLE, { maxTotalBufferSize: 0, maxResourceBufferSize: 0, maxPostDataSize: 0 }],
-    [1, RULE, expectedRule(false, neutral)],
+    [1, RULE, expectedRule(false, options)],
   ])
   assert.deepEqual(journal['tab:1'], {
     kind: 'prepared', mode: 'normal', options, clearNavigator: false,
@@ -163,11 +162,30 @@ test('UDP-only survives mode changes and worker restarts and cleans up the same 
 
 test('Packet Loss 25% → 75% updates the same CDP session with all packet settings', async () => {
   const { controller, calls } = mockChrome()
+  const lossOnly = { ...options, packetLoss: 25 }
   await controller.prepare(1)
   calls.length = 0
-  assert.deepEqual(await controller.setPacketLoss(1, options), active('packet-loss'))
+  assert.deepEqual(await controller.setPacketLoss(1, lossOnly), active('packet-loss', lossOnly))
   assert.deepEqual(await controller.setPacketLoss(1, otherOptions), active('packet-loss', otherOptions))
-  assert.deepEqual(calls, [[1, RULE, expectedRule(false, options)], [1, RULE, expectedRule(false, otherOptions)]])
+  assert.deepEqual(calls, [[1, RULE, expectedRule(false, lossOnly)], [1, RULE, expectedRule(false, otherOptions)]])
+})
+
+test('latency alone can change during a call and survive a worker restart with added loss', async () => {
+  const { controller, calls, createController } = mockChrome()
+  const delayed = { ...options, latency: 300 }
+  const combined = { ...delayed, packetLoss: 5 }
+  await controller.prepare(1)
+  await controller.setPacketLoss(1, options)
+  calls.length = 0
+  await controller.setPacketLoss(1, delayed)
+  await controller.setPacketLoss(1, combined)
+  assert.deepEqual(calls, [[1, RULE, expectedRule(false, delayed)], [1, RULE, expectedRule(false, combined)]])
+
+  const restarted = createController()
+  assert.deepEqual(await restarted.getState(1), active('packet-loss', combined))
+  assert.deepEqual(calls.at(-1), [1, RULE, expectedRule(false, combined)])
+  assert.deepEqual(await restarted.setNormal(1), active('normal', combined))
+  assert.deepEqual(calls.at(-1), [1, RULE, expectedRule(false, options)])
 })
 
 test('Packet Loss → Offline drops packets and overrides Navigator', async () => {
@@ -178,7 +196,7 @@ test('Packet Loss → Offline drops packets and overrides Navigator', async () =
   assert.deepEqual(await controller.setOffline(1), active('offline', otherOptions))
   assert.deepEqual(calls, [
     [1, FETCH_ENABLE, documentPattern],
-    [1, RULE, expectedRule(true, { packetLoss: 100, packetReordering: false })],
+    [1, RULE, expectedRule(true, { ...options, packetLoss: 100 })],
     [1, OVERRIDE, { offline: true, ...NATIVE }],
   ])
 })
@@ -191,7 +209,7 @@ test('Offline → Normal restores native Navigator and neutral limits without de
   calls.length = 0
   assert.deepEqual(await controller.setNormal(1), active('normal', otherOptions))
   assert.deepEqual(calls, [
-    [1, RULE, expectedRule(false, neutral)],
+    [1, RULE, expectedRule(false, options)],
     [1, OVERRIDE, { offline: false, ...NATIVE }],
     [1, FETCH_DISABLE],
   ])
@@ -525,7 +543,7 @@ test('legacy Normal cleanup and new prepared Normal restore differently', async 
   const { controller, calls, journal, createController } = mockChrome()
   await controller.prepare(1)
   await controller.prepare(2)
-  journal['tab:1'] = { mode: 'normal', options, clearNavigator: false }
+  journal['tab:1'] = { mode: 'normal', options: { packetLoss: 0, packetReordering: false }, clearNavigator: false }
   calls.length = 0
   const restarted = createController()
   await restarted.restore()
@@ -598,6 +616,10 @@ test('runtime message validation accepts Prepare and the full CDP queue length r
   assert.equal(isRequest({ ...message, options: { ...options, packetQueueLength: 2_147_483_647 } }), true)
   assert.equal(isRequest({ ...message, options: { ...options, packetQueueLength: 2_147_483_648 } }), false)
   assert.equal(isRequest({ ...message, options: { ...options, packetLoss: 1.5 } }), false)
+  assert.equal(isRequest({ ...message, options: { ...options, latency: 2000 } }), true)
+  for (const latency of [-10, 2010, 0.1, 15, '100', null]) {
+    assert.equal(isRequest({ ...message, options: { ...options, latency } }), false)
+  }
   assert.equal(isRequest({ ...message, options: { ...options, packetReordering: 1 } }), false)
   assert.equal(isRequest({ ...message, tabId: -1, options }), false)
   const { controller, calls } = mockChrome()

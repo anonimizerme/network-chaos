@@ -14,9 +14,10 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
 
 export function isPacketOptions(value: unknown): value is PacketOptions {
   if (!isRecord(value)) return false
-  const { packetLoss, packetReordering, packetQueueLength } = value
+  const { packetLoss, latency, packetReordering, packetQueueLength } = value
   return typeof packetLoss === 'number'
     && Number.isInteger(packetLoss) && packetLoss >= 0 && packetLoss <= 100
+    && typeof latency === 'number' && latency >= 0 && latency <= 2000 && latency % 10 === 0
     && typeof packetReordering === 'boolean'
     && (packetQueueLength === undefined || (
       typeof packetQueueLength === 'number' && Number.isInteger(packetQueueLength)
@@ -35,6 +36,7 @@ export function isRequest(value: unknown): value is Request {
 }
 
 export function sameOptions(a: PacketOptions, b: PacketOptions): boolean {
-  return a.packetLoss === b.packetLoss && a.packetReordering === b.packetReordering
+  return a.packetLoss === b.packetLoss && a.latency === b.latency
+    && a.packetReordering === b.packetReordering
     && a.packetQueueLength === b.packetQueueLength
 }

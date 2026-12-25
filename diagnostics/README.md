@@ -1,18 +1,20 @@
 # Network Chaos diagnostics
 
-**Before the caller places the call, click Prepare tab in the test tab and wait for Prepared.** This applies to the callee's tab too. The initial mode is Normal. Once prepared, you can switch between Normal, Packet Loss and Offline during the call. If the socket already existed when you clicked Prepare, start a fresh connection and compare the change in `inbound-rtp.packetsReceived` at the receiver. Chromium registers each WebRTC UDP socket with the network emulator when it creates the socket. [Chromium UDP socket implementation](https://github.com/chromium/chromium/blob/main/services/network/p2p/socket_udp.cc) · [Chromium throttling rules](https://github.com/chromium/chromium/blob/main/services/network/throttling/throttling_controller.cc)
+**Before the caller places the call, click Prepare tab in the test tab and wait for Prepared.** This applies to the callee's tab too. The initial mode is Normal. Once prepared, you can switch between Normal, Loss & Delay and Offline during the call. If the socket already existed when you clicked Prepare, start a fresh connection and compare the change in `inbound-rtp.packetsReceived` at the receiver. Chromium registers each WebRTC UDP socket with the network emulator when it creates the socket. [Chromium UDP socket implementation](https://github.com/chromium/chromium/blob/main/services/network/p2p/socket_udp.cc) · [Chromium throttling rules](https://github.com/chromium/chromium/blob/main/services/network/throttling/throttling_controller.cc)
 
 ## Modes
 
 | Mode | Behavior |
 | --- | --- |
-| Normal | Before Prepare, the debugger is detached. After Prepare, the debugger stays attached with 0% loss, no reordering and no queue limit. Chrome reports its usual value for `navigator.onLine`. |
-| Packet Loss | Applies a Chrome DevTools Protocol (CDP) rule across the target tab. Set WebRTC packet loss from 0 to 100%, with optional packet reordering and a queue length limit. Added latency is 0 and throughput is unlimited. At 0% the rule stays in place, so you can adjust loss later on the same connection. |
+| Normal | Before Prepare, the debugger is detached. After Prepare, the debugger stays attached with zero loss and delay, no reordering and no queue limit. Chrome reports its usual value for `navigator.onLine`. |
+| Loss & Delay | Applies a Chrome DevTools Protocol (CDP) rule to the target tab. Set WebRTC packet loss from 0 to 100% and latency from 0 to 2000 ms independently. Both start at zero. Throughput is unlimited. Packet reordering and a queue length limit are optional. |
 | Offline | Applies an offline rule, requests 100% WebRTC packet loss and separately sets `navigator.onLine` to `false` through CDP. The effect on existing connections depends on Chrome's implementation. |
 
 The popup controls the active tab in the current window. Changes take effect immediately and stay active on that tab when you close the popup or switch tabs. Choose Normal to suspend emulation between measurements. Reloading the page or navigating to a new document ends the prepared session. A same-document route change preserves it. If the application ends the call or closes a WebSocket after a timeout, it must establish a new connection to resume.
 
 The percentage in the popup is the loss rate configured in CDP. On the diagnostics page, both peers share a tab. Chromium applies loss on both send and receive, so the fraction of packets lost between these peers can exceed the slider value. In a call with a remote participant, measure each direction at its receiver. [Chromium P2P send and receive handling](https://github.com/chromium/chromium/blob/main/services/network/throttling/throttling_p2p_network_interceptor.cc)
+
+To check delay alone, leave loss at 0% and the queue length on Auto. Set latency to 100 ms and watch ICE RTT. Each WebRTC UDP send and receive incurs the delay. Expect roughly 400 ms of added RTT with both peers in this tab, or 200 ms with only one peer in this tab. Choose Normal to remove the delay.
 
 ## Chrome test results
 
@@ -53,7 +55,7 @@ Mock tests cover switching and reapplying modes, serializing operations, tab iso
 ### WebRTC
 
 1. Open the diagnostics page in a regular Chrome tab. It creates its own WebRTC connections. For a call in another application, use the receiver's statistics or open `chrome://webrtc-internals` in a separate tab before the call starts. [Diagnostics page](./index.html)
-2. **Prepare during a call.** Start a test connection before clicking Prepare and wait until the receiver's counters increase steadily. Click Prepare, switch to Packet Loss at 100% and compare several consecutive samples. If the counter keeps rising at the same rate, record that the rule missed the existing socket.
+2. **Prepare during a call.** Start a test connection before clicking Prepare and wait until the receiver's counters increase steadily. Click Prepare, switch to Loss & Delay at 100% loss and compare several consecutive samples. If the counter keeps rising at the same rate, record that the rule missed the existing socket.
 3. **Prepare before a call.** Start a fresh connection in prepared Normal. Wait for RTP, then step through 25% → 75% → 100% → Normal → 100% on the same connection. Record the changes in `packetsReceived`, `bytesReceived` and `packetsLost`. After allowing buffers to drain, confirm that reception stops at both 100% intervals and resumes in Normal. Reopen the popup between steps to verify that the other modes stay available.
 4. Switch a live connection to Offline. Record `connectionState` and `iceConnectionState`, including the time of any change. Return to Normal and repeat the measurement. A short interruption may end before ICE changes state. The `packetsLost` counter may also stop updating until the next RTP packet arrives. Use the receiver's counters to confirm delivery.
 5. Keep a call running in Normal in a second tab. Compare its reception before and after changing the first tab's mode. To check debugger disconnection handling, open DevTools in the **tab under test** and inspect its popup and badge. Close DevTools before applying the next mode.

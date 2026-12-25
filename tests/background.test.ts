@@ -56,7 +56,7 @@ test('the action popup can check Prepare support and request preparation', { tim
     ok: false,
     error: 'Test debugger unavailable.',
     state: {
-      mode: 'normal', attached: false, options: { packetLoss: 25, packetReordering: false },
+      mode: 'normal', attached: false, options: { packetLoss: 0, latency: 0, packetReordering: false },
       error: 'Test debugger unavailable.',
     },
   })

@@ -2,7 +2,7 @@ import type { Mode, PacketOptions, TabState } from './types.ts'
 import { isPacketOptions, isRecord, isTabId } from './utils.ts'
 
 const TAB_KEY = 'tab:'
-const defaultOptions = { packetLoss: 25, packetReordering: false }
+export const defaultOptions: PacketOptions = { packetLoss: 0, latency: 0, packetReordering: false }
 
 export interface DocumentIdentity {
   frameId: string
@@ -39,8 +39,11 @@ export function normal(options = { ...defaultOptions }): TabState {
 }
 
 function readIntent(value: unknown): SessionIntent | undefined {
-  if (!isRecord(value) || !isPacketOptions(value.options)) return undefined
-  const { kind, mode, document, options, clearNavigator } = value
+  if (!isRecord(value) || !isRecord(value.options)) return undefined
+  const options = { latency: 0, ...value.options }
+  if (!isPacketOptions(options)) return undefined
+
+  const { kind, mode, document, clearNavigator } = value
   const udp = typeof value.udpDocumentId === 'string' ? { udpDocumentId: value.udpDocumentId } : {}
   if (kind === 'prepared' && (mode === 'normal' || mode === 'packet-loss' || mode === 'offline')
     && isRecord(document) && typeof document.frameId === 'string' && typeof document.loaderId === 'string'

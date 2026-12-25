@@ -115,12 +115,12 @@ async function runInPopup(cdp, targetId, expression) {
   }
 }
 
-async function usePopup({ tabId, action, mode, attached, packetLoss, checkControls, udpOnly }) {
+async function usePopup({ tabId, action, mode, attached, packetLoss, latency, checkControls, udpOnly }) {
   const get = (id) => document.getElementById(id)
   const visible = (id) => get(id).getClientRects().length > 0
   function layout() {
     const elements = document.querySelectorAll(
-      'body, header, #mode-picker, #mode-picker label, label[for="loss"], #loss-value, #loss, #reordering, #queue-length',
+      'body, header, #mode-picker, #mode-picker label, #packet-options label, .adjustment > *, #reordering, #queue-length',
     )
     const bounds = Array.from(elements, (element) => {
       const { x, y, width, height } = element.getBoundingClientRect()
@@ -156,7 +156,13 @@ async function usePopup({ tabId, action, mode, attached, packetLoss, checkContro
     const radio = get(`mode-${mode}`)
     if (radio.matches(':disabled')) throw Error(`${mode} is disabled after Prepare`)
     radio.click()
-    if (action === 'set-loss') {
+    if (action === 'set-latency') {
+      const slider = get('latency')
+      slider.value = String(latency)
+      slider.dispatchEvent(new Event('input', { bubbles: true }))
+      if (get('latency-value').value !== `${latency} ms`) throw Error('Latency readout did not update immediately')
+      slider.dispatchEvent(new Event('change', { bubbles: true }))
+    } else if (action === 'set-loss') {
       const loss = get('loss')
       if (checkControls) {
         if (document.documentElement.scrollWidth > window.innerWidth) throw Error('Popup content overflows horizontally')
@@ -215,7 +221,7 @@ async function usePopup({ tabId, action, mode, attached, packetLoss, checkContro
     const connection = attached ? (state.udpOnly ? 'Prepared · UDP only' : 'Prepared') : 'Not prepared'
     return state.attached === attached && state.mode === mode
       && (action !== 'prepare' || Boolean(state.udpOnly) === udpOnly)
-      && (mode !== 'packet-loss' || state.options.packetLoss === packetLoss)
+      && (mode !== 'packet-loss' || (state.options.packetLoss === packetLoss && state.options.latency === latency))
       && (!checkControls || (state.options.packetReordering && state.options.packetQueueLength === 32))
       && get(`mode-${mode}`).checked && get('connection').textContent === connection
   }, `${mode}/attached=${attached}`)
@@ -225,14 +231,17 @@ async function usePopup({ tabId, action, mode, attached, packetLoss, checkContro
   }
   if (Boolean(prepare.getClientRects().length) !== !attached) throw Error('Wrong Prepare button visibility')
   if (attached && !visible('normal-info')) throw Error(`Normal guidance is missing in ${mode}`)
-  if (visible('loss') !== (mode === 'packet-loss')) {
-    throw Error('The loss slider must be visible only in Packet Loss')
+  if (visible('loss') !== (mode === 'packet-loss') || visible('latency') !== (mode === 'packet-loss')) {
+    throw Error('Both sliders must be visible only in Loss & Delay')
   }
   for (const name of ['packet-loss', 'offline']) {
     if (get(`mode-${name}`).matches(':disabled') !== !attached) throw Error(`Wrong ${name} availability`)
   }
   if (mode === 'packet-loss' && get('loss').value !== String(packetLoss)) {
     throw Error('Wrong packet loss slider value')
+  }
+  if (mode === 'packet-loss' && (get('latency').value !== String(latency) || get('latency-value').value !== `${latency} ms`)) {
+    throw Error('Wrong latency slider value')
   }
 }
 
@@ -331,7 +340,7 @@ async function main() {
     console.log(`Chrome ${await page.evaluate(() => navigator.userAgent)}; extension ${host}`)
 
     const popups = new Set()
-    async function popupState({ action, mode = 'normal', attached, packetLoss, checkControls, udpOnly = false }) {
+    async function popupState({ action, mode = 'normal', attached, packetLoss, latency = 0, checkControls, udpOnly = false }) {
       await page.bringToFront()
       // Trigger the toolbar action so Chrome grants activeTab just as it does for a user click.
       await browserCdp.send('Extensions.triggerAction', { id: host, targetId: tabTarget.targetId })
@@ -345,9 +354,10 @@ async function main() {
       assert.ok(popup, 'Chrome did not expose the action popup')
       assert.ok(!popups.has(popup.targetId), 'Expected a newly reopened action popup')
       popups.add(popup.targetId)
-      await runInPopup(cdp, popup.targetId, `(${usePopup})(${JSON.stringify({ tabId, action, mode, attached, packetLoss, checkControls, udpOnly })})`)
+      await runInPopup(cdp, popup.targetId, `(${usePopup})(${JSON.stringify({ tabId, action, mode, attached, packetLoss, latency, checkControls, udpOnly })})`)
       const badge = await worker.evaluate((tabId) => chrome.action.getBadgeText({ tabId }), tabId)
-      assert.equal(badge, mode === 'packet-loss' ? `${packetLoss}%` : mode === 'offline' ? 'OFF' : '')
+      const packetBadge = latency && !packetLoss ? 'DLY' : `${packetLoss}%`
+      assert.equal(badge, mode === 'packet-loss' ? packetBadge : mode === 'offline' ? 'OFF' : '')
       const hasExtensionSession = await worker.evaluate((tabId) =>
         chrome.debugger.sendCommand({ tabId }, 'Page.getFrameTree').then(() => true, () => false), tabId)
       assert.equal(hasExtensionSession, attached, 'Unexpected extension CDP session')
@@ -365,6 +375,7 @@ async function main() {
     await setMode('packet-loss', 100)
     await observe(page, 'cold: Packet Loss 100% after RTP started')
     assert.deepEqual((await readStats(page)).rtcLifecycle, cold.rtcLifecycle)
+    await setMode('packet-loss', 0)
     await setMode('normal')
     await page.locator('#stop').click()
     for (const [testPage, onlyUdp] of [[page, true], [otherPage, false]]) {
@@ -413,6 +424,21 @@ async function main() {
         : deltas.packetsSent > 0 && deltas.packetsReceived === 0 && deltas.bytesReceived === 0), measurement.label)
     }
     assertRtp(await observe(page, 'prepared: Normal before call'), true)
+    const delayed = { mode: 'packet-loss', attached: true, packetLoss: 0, latency: 100 }
+    await popupState({ action: 'set-latency', ...delayed })
+    await popupState(delayed)
+    // Both peers are in the prepared tab, so each round trip crosses the delay four times.
+    await page.waitForFunction(() => [...document.querySelectorAll('[data-stat="rtt"]')]
+      .every(cell => Number(cell.textContent) >= 350), null, { timeout: 12_000 })
+    assertRtp(await observe(page, 'same call: 100 ms delay without loss'), true)
+    const otherRtt = (await readStats(otherPage)).peers.map(peer => peer.rtt)
+    console.log(JSON.stringify({ otherRtt }))
+    assert.ok(otherRtt.every(rtt => rtt !== null && rtt < 100), 'Latency affected the other tab')
+    await popupState({ action: 'set-loss', ...delayed, packetLoss: 25 })
+    const mixed = await observe(page, 'same call: 100 ms delay and 25% loss')
+    assertRtp(mixed, true)
+    assert.ok(mixed.rtp.every(({ deltas }) => deltas.packetsLost > 0))
+    await popupState({ action: 'set-latency', ...delayed, latency: 0, packetLoss: 25 })
     for (const loss of [25, 75, 100]) {
       await setMode('packet-loss', loss)
       const measurement = await observe(page, `prepared: Packet Loss ${loss}%`)
@@ -482,8 +508,9 @@ async function main() {
     await prepare()
     await popupState({ attached: true })
     assert.deepEqual(await fetchProbe(page), { status: 200, body: 'network-chaos-ping' })
-    await popupState({ action: 'select', mode: 'packet-loss', packetLoss: 25, attached: true })
+    await popupState({ action: 'select', mode: 'packet-loss', packetLoss: 0, attached: true })
     await popupState({ action: 'set-loss', mode: 'packet-loss', attached: true, packetLoss: 37, checkControls: true })
+    await popupState({ action: 'set-latency', mode: 'packet-loss', attached: true, packetLoss: 37, latency: 2000 })
   } finally {
     await context?.close()
     for (const socket of echo.clients) socket.terminate()

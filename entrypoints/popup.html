@@ -46,7 +46,7 @@
               <svg class="mode-icon" viewBox="0 0 24 24" aria-hidden="true">
                 <use href="#packet-wave" />
               </svg>
-              Packet Loss
+              Loss &amp; Delay
             </label>
             <label>
               <input type="radio" name="mode" id="mode-offline" value="offline" disabled />
@@ -62,11 +62,17 @@
         <p id="offline-info" hidden>Chrome reports offline and blocks supported requests. Existing WebSocket and WebRTC traffic can still flow.</p>
 
         <fieldset id="packet-options" hidden disabled>
-          <legend class="sr-only">Packet Loss settings</legend>
-          <label for="loss">Requested loss</label>
-          <div class="loss-adjustment">
+          <legend class="sr-only">Loss and delay settings</legend>
+          <label for="loss">Packet loss</label>
+          <div class="adjustment">
             <input id="loss" type="range" min="0" max="100" step="1" value="0" />
             <output id="loss-value" for="loss" aria-hidden="true"></output>
+          </div>
+
+          <label for="latency">Latency per direction</label>
+          <div class="adjustment">
+            <input id="latency" type="range" min="0" max="2000" step="10" value="0" />
+            <output id="latency-value" for="latency" aria-hidden="true"></output>
           </div>
 
           <div class="packet-settings">

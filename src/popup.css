@@ -167,15 +167,16 @@ button:focus-visible {
 #packet-options { margin-top: 16px; }
 #packet-options label { font-weight: 600; cursor: pointer; }
 #packet-options > label { font-size: .9375rem; }
-.loss-adjustment {
+.adjustment {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 16px;
   margin-top: 2px;
 }
-#loss-value {
-  inline-size: 4.5ch;
+.adjustment + label { display: block; margin-top: 12px; }
+.adjustment output {
+  inline-size: 7.5ch;
   color: var(--accent);
   font-size: 1.375rem;
   font-weight: 600;
@@ -184,13 +185,13 @@ button:focus-visible {
   letter-spacing: -.025em;
   text-align: right;
 }
-#loss { appearance: none; width: 100%; height: 28px; margin: 0; background: transparent; cursor: pointer; }
-#loss::-webkit-slider-runnable-track {
+.adjustment input { appearance: none; width: 100%; height: 28px; margin: 0; background: transparent; cursor: pointer; }
+.adjustment input::-webkit-slider-runnable-track {
   height: 5px;
   border-radius: 6px;
-  background: linear-gradient(to right, var(--accent) var(--loss, 0%), var(--track) var(--loss, 0%));
+  background: linear-gradient(to right, var(--accent) var(--fill, 0%), var(--track) var(--fill, 0%));
 }
-#loss::-webkit-slider-thumb {
+.adjustment input::-webkit-slider-thumb {
   appearance: none;
   width: 19px;
   height: 19px;
@@ -200,7 +201,7 @@ button:focus-visible {
   background: white;
   box-shadow: 0 2px 3px rgb(30 40 63 / 18%);
 }
-#loss:enabled:hover::-webkit-slider-thumb { border-color: var(--accent); }
+.adjustment input:enabled:hover::-webkit-slider-thumb { border-color: var(--accent); }
 
 .packet-settings {
   display: grid;
@@ -310,6 +311,6 @@ button:focus-visible {
 @media (forced-colors: active) {
   .mode-options label:has(input:checked) { border: 1px solid Highlight; }
   .action-row button { border: 1px solid ButtonText; }
-  #reordering, #loss, #loss::-webkit-slider-thumb { appearance: auto; }
+  #reordering, .adjustment input, .adjustment input::-webkit-slider-thumb { appearance: auto; }
   #reordering::before { display: none; }
 }

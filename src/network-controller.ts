@@ -1,4 +1,4 @@
-import { normal, TabStates } from './tab-state.ts'
+import { defaultOptions, normal, TabStates } from './tab-state.ts'
 import type { DocumentIdentity, PreparedMode, SessionStorage, TabEntry } from './tab-state.ts'
 import type { ModeChange, PacketOptions, TabState } from './types.ts'
 import { errorMessage, isPacketOptions, isRecord, sameOptions } from './utils.ts'
@@ -8,7 +8,6 @@ type StateUpdate = (entry: TabEntry, previous: TabState, signal: AbortSignal) =>
 
 const RULE_COMMAND = 'Network.emulateNetworkConditionsByRule'
 const NATIVE_CONDITIONS = { latency: 0, downloadThroughput: -1, uploadThroughput: -1 }
-const NEUTRAL_PACKETS: PacketOptions = { packetLoss: 0, packetReordering: false }
 const DOCUMENT_REQUESTS = [{ urlPattern: '*', resourceType: 'Document', requestStage: 'Request' }]
 
 function missingSession(error: unknown): boolean {
@@ -90,7 +89,7 @@ export class NetworkController {
   }
 
   setPacketLoss(tabId: number, options: PacketOptions): Promise<TabState> {
-    if (!isPacketOptions(options)) return Promise.reject(new Error('Invalid packet loss options.'))
+    if (!isPacketOptions(options)) return Promise.reject(new Error('Invalid network settings.'))
     return this.#set(tabId, { mode: 'packet-loss', options })
   }
 
@@ -339,10 +338,10 @@ export class NetworkController {
       await this.#send(tabId, 'Fetch.enable', { patterns: DOCUMENT_REQUESTS })
       signal.throwIfAborted()
     }
-    const { packetLoss, packetQueueLength, packetReordering } = intent.mode === 'packet-loss'
-      ? intent.options : NEUTRAL_PACKETS
+    const { packetLoss, latency, packetQueueLength, packetReordering } = intent.mode === 'packet-loss'
+      ? intent.options : defaultOptions
     const conditions = {
-      urlPattern: '', offline, ...NATIVE_CONDITIONS,
+      urlPattern: '', offline, ...NATIVE_CONDITIONS, latency,
       packetLoss: offline ? 100 : packetLoss,
       packetReordering,
       ...(packetQueueLength !== undefined ? { packetQueueLength } : {}),

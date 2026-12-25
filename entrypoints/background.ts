@@ -4,8 +4,9 @@ import type { Request, Response, StateChanged, TabState } from '../src/types.ts'
 import { errorMessage, isRequest } from '../src/utils.ts'
 
 async function updateBadge(tabId: number, state: TabState): Promise<void> {
+  const { packetLoss, latency } = state.options
   const text = state.mode === 'offline' ? 'OFF'
-    : state.mode === 'packet-loss' ? `${state.options.packetLoss}%`
+    : state.mode === 'packet-loss' ? (latency && !packetLoss ? 'DLY' : `${packetLoss}%`)
       : state.mode === null ? (state.error ? '!' : '?') : ''
   try {
     if (text) {
