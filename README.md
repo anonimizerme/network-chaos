@@ -1,6 +1,6 @@
 # Network Chaos
 
-A Chrome extension for simulating latency, WebRTC packet loss and offline conditions in a single tab.
+Simulate packet loss and delay during a WebRTC call, or test how your app behaves offline. Network Chaos applies your settings to the Chrome tab you choose.
 
 ## Installation
 
@@ -32,23 +32,43 @@ Extract the new release ZIP into the same folder, replacing the old files. For a
 
 ## Usage
 
-![Network Chaos walkthrough: prepare the tab before dialing, increase packet loss to freeze the remote video, then select Normal to restore it.](docs/network-chaos.gif)
+![Network Chaos demo. Anya prepares her tab, adds 400 ms of delay with no loss, raises packet loss to 100% and selects Normal to restore the video.](docs/network-chaos.gif)
 
-Open Network Chaos in the tab you want to test. A new page starts in **Normal** with **Loss & Delay** and **Offline** disabled. Before either participant places a WebRTC call, click **Prepare tab** and wait for **Prepared**. Normal stays selected, the other modes become available, and the preparation button disappears.
+### Test a call
 
-To keep a call from switching to TCP during a loss test, check **Use only UDP ICE candidates** before preparing the tab. Wait for **Prepared · UDP only**, then dial. The extension filters TCP candidates during negotiation and ICE restarts and removes TCP/TLS TURN URLs. If UDP becomes unusable, media can freeze or disconnect. Normal restores traffic and keeps the UDP policy active. Reload the page to start a new test with TCP available.
+1. **Before either participant starts the call**, open Network Chaos in the tab you want to test. For a [UDP-only test](#udp-only-calls), select **Use only UDP ICE candidates** now.
+2. Click **Prepare tab** and wait for **Prepared** or **Prepared · UDP only**. The tab stays in **Normal**. WebRTC connections created before preparation may bypass loss and delay.
+3. Start the call and choose **Loss & Delay**. Both sliders start at zero. Try **400 ms** of latency with **0%** packet loss, then increase packet loss while keeping the delay fixed.
+4. Choose **Normal** to remove both effects. The tab stays prepared. Select **Loss & Delay** again to reuse your last settings on the same call.
 
-The option applies to new peer connections created through the main document’s WebRTC constructor. Existing connections, embedded frames and applications that cached the original constructor before Prepare can retain their own ICE behavior. Other tabs keep their usual settings.
+Closing the popup or switching tabs leaves the test running in the original tab. Reloading the page or navigating to a new document resets the test. If Chrome disconnects the debugger, the popup shows the reason and offers **Prepare tab** again.
 
-- **Loss & Delay** starts with both sliders at zero. Set **Packet loss** (0–100%) and **Latency per direction** (0–2000 ms in 10 ms steps) independently. Leave loss at 0% to add delay alone. For a WebRTC UDP call with one participant under emulation, 100 ms adds about 200 ms to the round trip. HTTP requests in this tab can also slow down. You can enable packet reordering or set the queue length. Returning to this mode on the same prepared tab reuses your settings.
-- **Offline** blocks network-dependent requests from the controlled page and sets `navigator.onLine` to `false`. Child frames and existing WebSocket or WebRTC connections may behave differently.
-- **Normal** restores unrestricted traffic. The tab stays prepared so you can reapply loss and delay during the same call.
+### Loss & Delay
 
-Closing and reopening the popup preserves preparation. Reloading the tab or opening a new document returns it to Normal with Prepare available again. If Chrome disconnects the debugger, the popup shows the reason and offers Prepare again. A WebRTC socket created before preparation may continue passing traffic even at 100% loss.
+| Control | Effect |
+| --- | --- |
+| **Packet loss** | Requests 0–100% loss for WebRTC packets. Leave it at 0% to test delay alone. |
+| **Latency per direction** | Adds 0–2000 ms in 10 ms steps to both outgoing and incoming WebRTC UDP packets. HTTP requests in this tab can also slow down. |
+| **Packet reordering** | Allows WebRTC packets to arrive out of order. |
+| **Queue length** | Limits the packet queue. A full queue can cause additional drops. Leave it blank for **Auto** or enter `0` for no limit. |
 
-**WebTransport.** The Packet Loss slider applies only to WebRTC. In local HTTP/3 echo tests on Chrome 147 and 156, both existing and newly opened WebTransport sessions exchanged datagrams and bidirectional stream data at 100% loss. They also continued to work in Offline, even while a fresh HTTP request from the same page failed. The Chrome 147 test used the extension, and the Chrome 156 test used its CDP commands directly.
+With one participant in the prepared tab, **100 ms** of latency adds about **200 ms** to the round-trip time (RTT). On the [diagnostics page](./diagnostics/index.html), both peers share the tab, so the same setting adds about **400 ms**. The sliders leave bandwidth unrestricted.
 
-Chromium 159 changed Offline handling for WebTransport. Click **Prepare tab** before opening the session. Switching to **Offline** then closes that session and blocks new connections while Offline is active. This behavior is covered by [Chromium's implementation and tests](https://github.com/chromium/chromium/commit/3feba4b13d1d81becddcb8912d1288d2db0eae64).
+### UDP-only calls
+
+Select **Use only UDP ICE candidates** before preparing the tab to prevent TCP fallback during a test. The extension filters TCP candidates during negotiation and ICE restarts and removes TCP/TLS TURN URLs. If UDP becomes unusable, media can freeze or the call can disconnect. **Normal** keeps the UDP filter active. Reload the page to allow TCP again.
+
+The filter applies to new peer connections created through the main document’s WebRTC constructor. Existing connections, embedded frames and apps that cached the original constructor before preparation can bypass it.
+
+### Offline
+
+After preparing the tab, choose **Offline** to block supported network requests and set `navigator.onLine` to `false`. Child frames and existing WebSocket or WebRTC connections may still exchange data. Choose **Normal** to restore connectivity.
+
+### WebTransport
+
+The **Packet loss** slider targets WebRTC. In local HTTP/3 echo tests on Chrome 147 and 156, existing and new WebTransport sessions exchanged datagrams and bidirectional stream data even at 100% packet loss. They also continued to work in **Offline** while a fresh HTTP request from the same page failed. The Chrome 147 test used the extension, and the Chrome 156 test used its Chrome DevTools Protocol commands directly.
+
+[Chromium 159 changed how WebTransport handles offline emulation](https://github.com/chromium/chromium/commit/3feba4b13d1d81becddcb8912d1288d2db0eae64). In builds with this change, click **Prepare tab** before opening the session. Switching to **Offline** then closes that session and blocks new connections until you leave **Offline**.
 
 ## Development
 

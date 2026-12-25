@@ -8,10 +8,14 @@ Short description
 Simulate WebRTC packet loss and latency in one Chrome tab. Test how calls recover and how your app behaves offline.
 
 Detailed description
-What does the other person see when a video call starts dropping packets? Network Chaos lets you change WebRTC packet loss during a live call and watch how the remote video responds.
+Simulate packet loss and delay during a live WebRTC call. Network Chaos runs the test in one Chrome tab, so you can use another tab for comparison.
 
-Before either person starts the call, open Network Chaos in the tab you want to test. Click Prepare tab and wait for Prepared. Start the call and choose Loss & Delay. Adjust packet loss from 0% to 100% and latency from 0 to 2000 ms per direction. Leave loss at 0% to test delay alone. Switch back to Normal to see how quickly the picture recovers. The tab stays prepared, so you can repeat the test on the same call.
+Before either person starts the call, open Network Chaos in the tab you want to test. For a UDP-only test, check “Use only UDP ICE candidates” first. Click “Prepare tab” and wait for “Prepared”.
 
-For more control, turn on packet reordering or set the packet queue length. To test your app’s offline experience, choose Offline. Chrome reports that the tab is offline and blocks supported requests. Existing WebSocket and WebRTC connections may keep working.
+Start the call and choose “Loss & Delay”. Both sliders start at zero. Set packet loss from 0% to 100% and latency from 0 to 2000 ms per direction. You can also enable packet reordering or set a queue length limit.
 
-You can close the popup while a test runs and reopen it to adjust the settings. Reloading the page resets the test.
+Try 400 ms of delay with 0% packet loss. Then increase packet loss and watch how the video responds. Choose “Normal” to see how quickly the call recovers. Returning to “Loss & Delay” restores your settings.
+
+Latency can also slow down HTTP requests in this tab. Choose “Offline” to block supported requests and see how your app handles losing connectivity. Existing WebSocket and WebRTC connections may keep working.
+
+Closing the popup or switching tabs keeps the test running. Reloading the page resets it.
